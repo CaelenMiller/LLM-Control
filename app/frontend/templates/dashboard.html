@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-header">
+  <p class="eyebrow">Overview</p>
+  <h1>Dashboard</h1>
+  <p>{{ summary.notes }}</p>
+</section>
+
+<section class="cards">
+  {% for card in summary.cards %}
+  <article class="card">
+    <span>{{ card.label }}</span>
+    <strong>{{ card.value }}</strong>
+    <p>{{ card.detail }}</p>
+  </article>
+  {% endfor %}
+</section>
+
+<section class="panel">
+  <h2>Pipeline status</h2>
+  <table>
+    <thead>
+      <tr><th>Area</th><th>Status</th><th>Next implementation target</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Model registry</td><td>Placeholder</td><td>Read model config and measured memory estimates</td></tr>
+      <tr><td>Dataset registry</td><td>Placeholder</td><td>Load dataset metadata from YAML/JSON</td></tr>
+      <tr><td>CLI parity</td><td>Stubbed</td><td>Route CLI commands through shared backend services</td></tr>
+    </tbody>
+  </table>
+</section>
+{% endblock %}

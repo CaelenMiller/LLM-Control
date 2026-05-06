@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-header">
+  <p class="eyebrow">Captures</p>
+  <h1>Residual stream captures</h1>
+  <p>Token-by-block coverage for captured sandbox generations.</p>
+</section>
+
+{% if captures %}
+<section class="panel">
+  <div class="field">
+    <label for="capture-select">Capture run</label>
+    <select id="capture-select">
+      {% for item in captures %}
+      <option value="{{ item.capture_id }}" {% if capture and item.capture_id == capture.capture_id %}selected{% endif %}>
+        {{ item.created_at }} - {{ item.model_id }} - {{ item.token_count }} tokens
+      </option>
+      {% endfor %}
+    </select>
+  </div>
+</section>
+{% endif %}
+
+{% if capture %}
+<section class="panel">
+  <div class="panel-heading">
+    <div>
+      <h2>Capture {{ capture.capture_id[:8] }}</h2>
+      <p>{{ capture.model_id }} · {{ capture.created_at }} · top {{ capture.top_k }}</p>
+    </div>
+  </div>
+
+  <div class="capture-controls">
+    <label class="checkbox-field">
+      <input id="collapse-empty-columns" type="checkbox" checked />
+      <span>Collapse all-False columns</span>
+    </label>
+    <label class="checkbox-field">
+      <input id="collapse-empty-rows" type="checkbox" checked />
+      <span>Collapse all-False rows</span>
+    </label>
+  </div>
+
+  <div class="capture-table-wrap">
+    <table id="capture-table" class="capture-table"></table>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Cell details</h2>
+  <div id="capture-detail" class="detail-box">Click a green True cell to inspect captured residual stats.</div>
+</section>
+{% else %}
+<section class="panel">
+  <p class="note">No residual stream captures yet. Enable capture in the Sandbox and generate text first.</p>
+</section>
+{% endif %}
+
+{% if capture %}
+<script id="capture-data" type="application/json">{{ capture | tojson }}</script>
+<script>
+const capture = JSON.parse(document.getElementById("capture-data").textContent);
+const table = document.getElementById("capture-table");
+const detail = document.getElementById("capture-detail");
+const collapseColumns = document.getElementById("collapse-empty-columns");
+const collapseRows = document.getElementById("collapse-empty-rows");
+const captureSelect = document.getElementById("capture-select");
+
+function tokenLabel(token) {
+  const visible = token.text === "" ? "(empty)" : token.text.replace(/\n/g, "\\n");
+  return `${token.index}: ${visible}`;
+}
+
+function visibleBlocks() {
+  if (!collapseColumns.checked) return capture.blocks;
+  return capture.blocks.filter((block) =>
+    capture.tokens.some((token) => Boolean(token.captures[String(block)]))
+  );
+}
+
+function visibleTokens(blocks) {
+  if (!collapseRows.checked) return capture.tokens;
+  return capture.tokens.filter((token) =>
+    blocks.some((block) => Boolean(token.captures[String(block)]))
+  );
+}
+
+function renderTable() {
+  const blocks = visibleBlocks();
+  const tokens = visibleTokens(blocks);
+  table.textContent = "";
+
+  const thead = document.createElement("thead");
+  const header = document.createElement("tr");
+  header.appendChild(document.createElement("th")).textContent = "Token";
+  blocks.forEach((block) => {
+    const th = document.createElement("th");
+    th.textContent = `B${block}`;
+    header.appendChild(th);
+  });
+  thead.appendChild(header);
+  table.appendChild(thead);
+
+  const tbody = document.createElement("tbody");
+  tokens.forEach((token) => {
+    const row = document.createElement("tr");
+    const tokenCell = document.createElement("td");
+    tokenCell.textContent = tokenLabel(token);
+    tokenCell.title = token.source;
+    row.appendChild(tokenCell);
+
+    blocks.forEach((block) => {
+      const captureData = token.captures[String(block)];
+      const cell = document.createElement("td");
+      cell.textContent = captureData ? "True" : "False";
+      cell.className = captureData ? "capture-true" : "capture-false";
+      if (captureData) {
+        cell.tabIndex = 0;
+        cell.addEventListener("click", () => showDetails(token, block, captureData));
+      }
+      row.appendChild(cell);
+    });
+    tbody.appendChild(row);
+  });
+  table.appendChild(tbody);
+}
+
+function showDetails(token, block, stats) {
+  const topTokens = token.top_k.map((item) =>
+    `<li><code>${escapeHtml(item.token || "(empty)")}</code> ${item.probability}</li>`
+  ).join("");
+  detail.innerHTML = `
+    <div class="detail-grid">
+      <div><span class="label">Token</span><p>${escapeHtml(tokenLabel(token))}</p></div>
+      <div><span class="label">Block</span><p>${block}</p></div>
+      <div><span class="label">Mean</span><p>${stats.mean}</p></div>
+      <div><span class="label">Std dev</span><p>${stats.std_dev}</p></div>
+      <div><span class="label">Magnitude (L2)</span><p>${stats.l2_norm}</p></div>
+      <div><span class="label">Shape</span><p>${stats.shape.join(" x ")}</p></div>
+    </div>
+    <h3>Top probabilities</h3>
+    <ol class="top-token-list">${topTokens}</ol>
+  `;
+}
+
+function escapeHtml(value) {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+collapseColumns.addEventListener("change", renderTable);
+collapseRows.addEventListener("change", renderTable);
+captureSelect.addEventListener("change", () => {
+  window.location.href = `/captures/${captureSelect.value}`;
+});
+renderTable();
+</script>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-header">
+  <p class="eyebrow">Model</p>
+  <h1>Model registry</h1>
+  <p>Configured checkpoint metadata and local download status.</p>
+</section>
+
+{% for model in models %}
+<section class="panel">
+  <div class="panel-heading">
+    <div>
+      <h2>{{ model.display_name }}</h2>
+      <p>{{ model.checkpoint }}</p>
+    </div>
+    <span class="status-pill">{{ model.status }}</span>
+  </div>
+
+  <div class="metric-grid">
+    <div class="metric">
+      <span>Total parameters</span>
+      <strong>{{ model.parameter_count_display }}</strong>
+      <p>{% if model.parameter_count %}{{ "{:,}".format(model.parameter_count) }} parameters{% else %}Download required{% endif %}</p>
+    </div>
+    <div class="metric">
+      <span>Model size</span>
+      <strong>{{ model.model_size_display }}</strong>
+      <p>{% if model.snapshot_size_gb %}{{ "%.2f"|format(model.snapshot_size_gb) }} GB including tokenizer/config{% else %}Download required{% endif %}</p>
+    </div>
+    <div class="metric">
+      <span>Transformer blocks</span>
+      <strong>{{ model.transformer_blocks_display }}</strong>
+      <p>{% if model.vision_blocks %}Text decoder, plus {{ model.vision_blocks }} vision blocks{% else %}{{ model.architecture | default("Architecture unavailable") }}{% endif %}</p>
+    </div>
+  </div>
+
+  <div class="grid two">
+    <div><span class="label">ID</span><p>{{ model.id }}</p></div>
+    <div><span class="label">Provider</span><p>{{ model.provider }}</p></div>
+    <div><span class="label">Precision</span><p>{{ model.precision }}</p></div>
+    <div><span class="label">Device</span><p>{{ model.device }}</p></div>
+    <div><span class="label">Local path</span><p class="path-text">{{ model.local_path }}</p></div>
+    <div><span class="label">Download root</span><p class="path-text">{{ model.download_root }}</p></div>
+  </div>
+  <p class="note">{{ model.notes }}</p>
+</section>
+{% endfor %}
+{% endblock %}

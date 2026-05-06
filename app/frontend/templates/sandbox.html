@@ -1,0 +1,310 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-header">
+  <p class="eyebrow">Sandbox</p>
+  <h1>Chat sandbox</h1>
+  <p>CPU-only streaming prompt testing for registered models.</p>
+</section>
+
+<section class="sandbox-layout">
+  <form class="panel sandbox-form" id="sandbox-form">
+    <div class="field">
+      <label for="model_id">Model</label>
+      <select id="model_id" name="model_id" {% if not models %}disabled{% endif %}>
+        {% for model in models %}
+        <option value="{{ model.id }}" {% if model.id == selected_model_id %}selected{% endif %}>
+          {{ model.display_name }} - {{ model.status }}
+        </option>
+        {% endfor %}
+      </select>
+      {% if not models %}
+      <p class="field-help">No registered models are available.</p>
+      {% endif %}
+    </div>
+
+    <div class="grid two controls-grid">
+      <div class="field">
+        <label for="max_new_tokens">Max new tokens</label>
+        <input id="max_new_tokens" name="max_new_tokens" type="number" min="1" max="512" step="1" value="{{ max_new_tokens }}" />
+      </div>
+      <div class="field">
+        <label for="temperature">Temperature</label>
+        <input id="temperature" name="temperature" type="number" min="0" max="2" step="0.1" value="{{ temperature }}" />
+      </div>
+    </div>
+
+    <div class="grid two controls-grid">
+      <div class="field">
+        <label for="top_k">Top-k probabilities</label>
+        <input id="top_k" name="top_k" type="number" min="1" max="100" step="1" value="{{ top_k }}" />
+      </div>
+      <label class="checkbox-field">
+        <input id="capture_residuals" name="capture_residuals" type="checkbox" />
+        <span>Capture residual streams</span>
+      </label>
+    </div>
+
+    <details class="field block-picker-details">
+      <summary>Transformer blocks</summary>
+      <div class="block-picker-body">
+        <div class="block-picker-heading">
+          <label>Residual stream capture blocks</label>
+          <div class="inline-actions">
+            <button id="select-all-blocks" class="link-button" type="button">All</button>
+            <button id="select-no-blocks" class="link-button" type="button">None</button>
+          </div>
+        </div>
+        <div id="block-picker" class="block-picker"></div>
+      </div>
+    </details>
+
+    <div class="field">
+      <label for="prompt">Prompt</label>
+      <textarea id="prompt" name="prompt" rows="12" placeholder="Ask the model something...">{{ prompt }}</textarea>
+    </div>
+
+    <div class="button-row">
+      <button id="generate-button" type="submit" {% if not models %}disabled{% endif %}>Generate</button>
+      <button id="stop-button" class="danger" type="button" disabled>Stop</button>
+      <button id="continue-button" class="secondary-button" type="button" disabled>Continue</button>
+      <button id="reset-button" class="secondary-button" type="button">Reset</button>
+    </div>
+  </form>
+
+  <section class="panel output-panel">
+    <div class="panel-heading">
+      <div>
+        <h2>Output</h2>
+        <p id="run-status">Generation appears here after you submit a prompt.</p>
+      </div>
+    </div>
+
+    <div id="error-box" class="error-box hidden"></div>
+    <div id="response-box" class="response-box empty-output">No run yet.</div>
+    <dl class="run-metadata">
+      <div><dt>Input tokens</dt><dd id="input-token-count">-</dd></div>
+      <div><dt>Generated tokens</dt><dd id="generated-token-count">-</dd></div>
+      <div><dt>Speed</dt><dd id="tokens-per-second">-</dd></div>
+    </dl>
+  </section>
+</section>
+
+<script>
+const form = document.getElementById("sandbox-form");
+const modelInput = document.getElementById("model_id");
+const promptInput = document.getElementById("prompt");
+const maxTokensInput = document.getElementById("max_new_tokens");
+const temperatureInput = document.getElementById("temperature");
+const topKInput = document.getElementById("top_k");
+const captureInput = document.getElementById("capture_residuals");
+const blockPicker = document.getElementById("block-picker");
+const selectAllBlocksButton = document.getElementById("select-all-blocks");
+const selectNoBlocksButton = document.getElementById("select-no-blocks");
+const generateButton = document.getElementById("generate-button");
+const stopButton = document.getElementById("stop-button");
+const continueButton = document.getElementById("continue-button");
+const resetButton = document.getElementById("reset-button");
+const responseBox = document.getElementById("response-box");
+const errorBox = document.getElementById("error-box");
+const runStatus = document.getElementById("run-status");
+const inputTokenCount = document.getElementById("input-token-count");
+const generatedTokenCount = document.getElementById("generated-token-count");
+const tokensPerSecond = document.getElementById("tokens-per-second");
+
+let activeRunId = null;
+let generatedText = "";
+let isGenerating = false;
+const registeredModels = {{ models | tojson }};
+
+function selectedModel() {
+  return registeredModels.find((model) => model.id === modelInput.value);
+}
+
+function renderBlockPicker() {
+  const model = selectedModel();
+  const blockCount = model && model.transformer_blocks ? Number(model.transformer_blocks) : 0;
+  blockPicker.textContent = "";
+  for (let block = 0; block < blockCount; block += 1) {
+    const label = document.createElement("label");
+    label.className = "block-option";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.name = "capture_block";
+    input.value = String(block);
+    input.checked = true;
+    label.appendChild(input);
+    label.append(String(block));
+    blockPicker.appendChild(label);
+  }
+}
+
+function selectedBlocks() {
+  return Array.from(blockPicker.querySelectorAll("input:checked")).map((input) => Number(input.value));
+}
+
+function setGenerating(value) {
+  isGenerating = value;
+  generateButton.disabled = value || !modelInput.value;
+  stopButton.disabled = !value || !activeRunId;
+  continueButton.disabled = value || generatedText.length === 0;
+  modelInput.disabled = value;
+  promptInput.disabled = value;
+  captureInput.disabled = value;
+}
+
+function resetOutput() {
+  activeRunId = null;
+  generatedText = "";
+  responseBox.textContent = "No run yet.";
+  responseBox.classList.add("empty-output");
+  errorBox.textContent = "";
+  errorBox.classList.add("hidden");
+  runStatus.textContent = "Generation appears here after you submit a prompt.";
+  inputTokenCount.textContent = "-";
+  generatedTokenCount.textContent = "-";
+  tokensPerSecond.textContent = "-";
+  setGenerating(false);
+}
+
+function appendToken(text) {
+  if (responseBox.classList.contains("empty-output")) {
+    responseBox.textContent = "";
+    responseBox.classList.remove("empty-output");
+  }
+  generatedText += text;
+  responseBox.textContent = generatedText;
+}
+
+async function streamGeneration({ continueExisting }) {
+  if (isGenerating) return;
+
+  errorBox.classList.add("hidden");
+  errorBox.textContent = "";
+  if (!continueExisting) {
+    generatedText = "";
+    responseBox.textContent = "";
+    responseBox.classList.remove("empty-output");
+    generatedTokenCount.textContent = "-";
+    tokensPerSecond.textContent = "-";
+  }
+
+  setGenerating(true);
+  runStatus.textContent = continueExisting ? "Continuing..." : "Starting...";
+
+  try {
+    const response = await fetch("/api/sandbox/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model_id: modelInput.value,
+        prompt: promptInput.value,
+        continuation: continueExisting ? generatedText : "",
+        max_new_tokens: Number(maxTokensInput.value),
+        temperature: Number(temperatureInput.value),
+        capture_residuals: captureInput.checked,
+        capture_blocks: selectedBlocks(),
+        top_k: Number(topKInput.value)
+      })
+    });
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop();
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        handleStreamEvent(JSON.parse(line));
+      }
+    }
+
+    if (buffer.trim()) {
+      handleStreamEvent(JSON.parse(buffer));
+    }
+  } catch (error) {
+    activeRunId = null;
+    errorBox.textContent = error.message;
+    errorBox.classList.remove("hidden");
+    runStatus.textContent = "Generation failed.";
+    setGenerating(false);
+  }
+}
+
+function handleStreamEvent(event) {
+  if (event.type === "start") {
+    activeRunId = event.run_id;
+    stopButton.disabled = false;
+    inputTokenCount.textContent = event.input_tokens;
+    runStatus.textContent = "Generating...";
+    return;
+  }
+
+  if (event.type === "token") {
+    appendToken(event.text);
+    return;
+  }
+
+  if (event.type === "done") {
+    activeRunId = null;
+    generatedTokenCount.textContent = event.generated_tokens;
+    tokensPerSecond.textContent = event.tokens_per_second === null ? "-" : `${event.tokens_per_second} tok/s`;
+    runStatus.textContent = event.stopped
+      ? `Stopped after ${event.elapsed_seconds}s.`
+      : `Finished in ${event.elapsed_seconds}s.`;
+    if (event.capture_id) {
+      const link = document.createElement("a");
+      link.href = `/captures/${event.capture_id}`;
+      link.textContent = "View capture";
+      link.className = "inline-link";
+      runStatus.append(" ");
+      runStatus.appendChild(link);
+    }
+    setGenerating(false);
+    return;
+  }
+
+  if (event.type === "error") {
+    activeRunId = null;
+    errorBox.textContent = event.message;
+    errorBox.classList.remove("hidden");
+    runStatus.textContent = "Generation failed.";
+    setGenerating(false);
+  }
+}
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  await streamGeneration({ continueExisting: false });
+});
+
+continueButton.addEventListener("click", async () => {
+  await streamGeneration({ continueExisting: true });
+});
+
+stopButton.addEventListener("click", async () => {
+  if (!activeRunId) return;
+  runStatus.textContent = "Stopping...";
+  stopButton.disabled = true;
+  await fetch(`/api/sandbox/stop/${activeRunId}`, { method: "POST" });
+});
+
+resetButton.addEventListener("click", () => {
+  promptInput.value = "";
+  resetOutput();
+});
+
+modelInput.addEventListener("change", renderBlockPicker);
+selectAllBlocksButton.addEventListener("click", () => {
+  blockPicker.querySelectorAll("input").forEach((input) => { input.checked = true; });
+});
+selectNoBlocksButton.addEventListener("click", () => {
+  blockPicker.querySelectorAll("input").forEach((input) => { input.checked = false; });
+});
+renderBlockPicker();
+</script>
+{% endblock %}

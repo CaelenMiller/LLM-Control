@@ -1,0 +1,608 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-header">
+  <p class="eyebrow">Analysis</p>
+  <h1>SVD analysis</h1>
+  <p>Compare saved sandbox outputs by singular values, layers, and tags.</p>
+</section>
+
+<section class="analysis-layout">
+  <form class="panel" id="analysis-form">
+    <div class="field">
+      <label>Saved runs</label>
+      <div class="run-picker" id="run-picker">
+        {% for capture in captures %}
+        <label class="run-option">
+          <input type="checkbox" name="capture_id" value="{{ capture.capture_id }}" checked />
+          <span>
+            <strong>{{ capture.created_at }}</strong>
+            {{ capture.model_id }} - {{ capture.token_count }} tokens - layers {{ capture.captured_blocks | length }}
+            <em>{{ capture.tags | join(", ") if capture.tags else "untagged" }}</em>
+          </span>
+        </label>
+        {% endfor %}
+      </div>
+      {% if not captures %}
+      <p class="field-help">No saved captures yet. Generate with residual capture enabled in the Sandbox.</p>
+      {% endif %}
+    </div>
+
+    <div class="field">
+      <label>Filter by tags</label>
+      <div id="tag-filter" class="tag-filter"></div>
+    </div>
+
+    <div class="grid two controls-grid">
+      <div class="field">
+        <label for="singular-x">X axis singular value</label>
+        <input id="singular-x" type="number" min="1" step="1" value="1" />
+      </div>
+      <div class="field">
+        <label for="singular-y">Y axis singular value</label>
+        <input id="singular-y" type="number" min="1" step="1" value="2" />
+      </div>
+    </div>
+
+    <details class="field block-picker-details" open>
+      <summary>Layers for SVD</summary>
+      <div class="block-picker-body">
+        <p id="layer-status" class="field-help"></p>
+        <div class="inline-actions">
+          <button id="select-common-layers" class="link-button" type="button">Common</button>
+          <button id="select-all-layers" class="link-button" type="button">All available</button>
+          <button id="select-no-layers" class="link-button" type="button">None</button>
+        </div>
+        <div id="analysis-layer-picker" class="block-picker"></div>
+      </div>
+    </details>
+
+    <label class="checkbox-field">
+      <input id="normalize-tokens" type="checkbox" checked />
+      <span>Normalize each token vector to magnitude 1</span>
+    </label>
+
+    <label class="checkbox-field">
+      <input id="show-error-circles" type="checkbox" checked />
+      <span>Show error circles</span>
+    </label>
+
+    <div id="analysis-warnings" class="warning-box hidden"></div>
+
+    <div class="button-row">
+      <button type="submit" {% if not captures %}disabled{% endif %}>Run SVD</button>
+    </div>
+  </form>
+
+  <section class="panel">
+    <div class="panel-heading">
+      <div>
+        <h2>Singular value plot</h2>
+        <p id="analysis-status">Select runs and compute SVD.</p>
+      </div>
+    </div>
+    <div id="tag-legend" class="tag-legend"></div>
+    <svg id="svd-chart" class="svd-chart" viewBox="0 0 720 420" role="img"></svg>
+  </section>
+</section>
+
+<section class="analysis-layout">
+  <section class="panel">
+    <h2>Tag outputs</h2>
+    <div class="field">
+      <label for="tag-run-select">Output</label>
+      <select id="tag-run-select"></select>
+    </div>
+    <div id="tag-output-preview" class="output-preview"></div>
+    <div class="field">
+      <label>Tags</label>
+      <div id="tag-editor" class="tag-filter"></div>
+    </div>
+    <div class="grid two controls-grid">
+      <div class="field">
+        <label for="new-tag-input">New tag</label>
+        <input id="new-tag-input" type="text" placeholder="e.g. refusal, helpful, unsafe" />
+      </div>
+      <div class="field">
+        <label>&nbsp;</label>
+        <button id="add-tag-button" class="secondary-button" type="button">Add tag</button>
+      </div>
+    </div>
+    <div class="button-row">
+      <button id="previous-output-button" class="secondary-button" type="button">Previous</button>
+      <button id="save-tags-button" type="button">Save tags</button>
+      <button id="next-output-button" class="secondary-button" type="button">Next</button>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Tag groups</h2>
+    <div class="capture-table-wrap">
+      <table id="tag-summary-table">
+        <thead>
+          <tr><th>Tag</th><th>Runs</th><th>Mean X</th><th>Mean Y</th><th>Mean selected</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+</section>
+
+<section class="panel">
+  <h2>Run comparison</h2>
+  <div class="capture-table-wrap">
+    <table id="analysis-table">
+      <thead>
+        <tr>
+          <th>Run</th>
+          <th>Tags</th>
+          <th>Tokens</th>
+          <th>Features</th>
+          <th id="x-header">S1</th>
+          <th id="y-header">S2</th>
+          <th>Mean selected</th>
+          <th>Error radius</th>
+          <th>Layers used</th>
+          <th>Singular values</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</section>
+
+<script>
+const captures = {{ captures | tojson }};
+const form = document.getElementById("analysis-form");
+const normalizeTokens = document.getElementById("normalize-tokens");
+const showErrorCircles = document.getElementById("show-error-circles");
+const singularXInput = document.getElementById("singular-x");
+const singularYInput = document.getElementById("singular-y");
+const layerPicker = document.getElementById("analysis-layer-picker");
+const layerStatus = document.getElementById("layer-status");
+const warningsBox = document.getElementById("analysis-warnings");
+const statusText = document.getElementById("analysis-status");
+const chart = document.getElementById("svd-chart");
+const tableBody = document.querySelector("#analysis-table tbody");
+const tagSummaryBody = document.querySelector("#tag-summary-table tbody");
+const xHeader = document.getElementById("x-header");
+const yHeader = document.getElementById("y-header");
+const selectCommonLayers = document.getElementById("select-common-layers");
+const selectAllLayers = document.getElementById("select-all-layers");
+const selectNoLayers = document.getElementById("select-no-layers");
+const tagFilter = document.getElementById("tag-filter");
+const tagLegend = document.getElementById("tag-legend");
+const tagRunSelect = document.getElementById("tag-run-select");
+const tagEditor = document.getElementById("tag-editor");
+const tagOutputPreview = document.getElementById("tag-output-preview");
+const newTagInput = document.getElementById("new-tag-input");
+const addTagButton = document.getElementById("add-tag-button");
+const saveTagsButton = document.getElementById("save-tags-button");
+const previousOutputButton = document.getElementById("previous-output-button");
+const nextOutputButton = document.getElementById("next-output-button");
+const tagColors = ["#2563eb", "#16a34a", "#dc2626", "#9333ea", "#ea580c", "#0891b2", "#be123c", "#4f46e5"];
+let currentRuns = [];
+let commonLayers = [];
+
+function allTags() {
+  return Array.from(new Set(captures.flatMap((capture) => capture.tags || []))).sort();
+}
+
+function selectedCaptureIds() {
+  const visibleIds = new Set(filteredCaptureIds());
+  return Array.from(document.querySelectorAll("input[name='capture_id']:checked"))
+    .map((input) => input.value)
+    .filter((id) => visibleIds.has(id));
+}
+
+function selectedCaptures() {
+  const ids = new Set(selectedCaptureIds());
+  return captures.filter((capture) => ids.has(capture.capture_id));
+}
+
+function selectedFilterTags() {
+  return Array.from(tagFilter.querySelectorAll("input:checked")).map((input) => input.value);
+}
+
+function filteredCaptureIds() {
+  const tags = selectedFilterTags();
+  if (tags.length === 0) return captures.map((capture) => capture.capture_id);
+  return captures
+    .filter((capture) => tags.some((tag) => (capture.tags || []).includes(tag)))
+    .map((capture) => capture.capture_id);
+}
+
+function renderRunPickerState() {
+  const visibleIds = new Set(filteredCaptureIds());
+  document.querySelectorAll("input[name='capture_id']").forEach((input) => {
+    const label = input.closest(".run-option");
+    const visible = visibleIds.has(input.value);
+    label.classList.toggle("filtered-out", !visible);
+    input.disabled = !visible;
+  });
+}
+
+function renderTagFilter() {
+  const tags = allTags();
+  tagFilter.textContent = "";
+  if (tags.length === 0) {
+    tagFilter.textContent = "No tags yet.";
+    return;
+  }
+  tags.forEach((tag) => tagFilter.appendChild(tagCheckbox(tag, false, "filter_tag")));
+}
+
+function renderTagEditor() {
+  const capture = currentTagCapture();
+  const tags = allTags();
+  tagEditor.textContent = "";
+  if (!capture) return;
+  tags.forEach((tag) => tagEditor.appendChild(tagCheckbox(tag, (capture.tags || []).includes(tag), "edit_tag")));
+}
+
+function tagCheckbox(tag, checked, name) {
+  const label = document.createElement("label");
+  label.className = "tag-chip";
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.name = name;
+  input.value = tag;
+  input.checked = checked;
+  label.appendChild(input);
+  label.append(tag);
+  return label;
+}
+
+function renderTagRunSelect() {
+  tagRunSelect.textContent = "";
+  captures.forEach((capture) => {
+    const option = document.createElement("option");
+    option.value = capture.capture_id;
+    option.textContent = `${capture.created_at} - ${capture.capture_id.slice(0, 8)}`;
+    tagRunSelect.appendChild(option);
+  });
+  renderTagPreview();
+}
+
+function currentTagCapture() {
+  return captures.find((capture) => capture.capture_id === tagRunSelect.value);
+}
+
+function renderTagPreview() {
+  const capture = currentTagCapture();
+  if (!capture) {
+    tagOutputPreview.textContent = "No output selected.";
+    return;
+  }
+  tagOutputPreview.textContent = capture.full_text || "";
+  renderTagEditor();
+}
+
+function updateLayerPicker(preferCommon = false) {
+  const selected = selectedCaptures();
+  const previousChecked = new Set(selectedLayerIndices());
+  const layerCounts = new Map();
+  selected.forEach((capture) => {
+    (capture.captured_blocks || []).forEach((block) => {
+      layerCounts.set(Number(block), (layerCounts.get(Number(block)) || 0) + 1);
+    });
+  });
+  const allLayers = Array.from(layerCounts.keys()).sort((a, b) => a - b);
+  commonLayers = allLayers.filter((block) => layerCounts.get(block) === selected.length);
+
+  layerPicker.textContent = "";
+  allLayers.forEach((block) => {
+    const isCommon = commonLayers.includes(block);
+    const label = document.createElement("label");
+    label.className = isCommon ? "block-option" : "block-option warning-layer";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.name = "analysis_layer";
+    input.value = String(block);
+    input.checked = preferCommon || previousChecked.size === 0 ? isCommon : previousChecked.has(block);
+    label.appendChild(input);
+    label.append(`L${block}${isCommon ? "" : " *"}`);
+    layerPicker.appendChild(label);
+  });
+
+  layerStatus.textContent = selected.length === 0
+    ? "Select at least one run."
+    : `${commonLayers.length} common layer(s), ${allLayers.length} available layer(s). Layers marked * are missing from at least one selected run.`;
+  updateLayerWarnings();
+}
+
+function selectedLayerIndices() {
+  return Array.from(layerPicker.querySelectorAll("input:checked")).map((input) => Number(input.value));
+}
+
+function updateLayerWarnings() {
+  const selected = selectedCaptures();
+  const layers = selectedLayerIndices();
+  const warnings = [];
+  selected.forEach((capture) => {
+    const available = new Set((capture.captured_blocks || []).map(Number));
+    const missing = layers.filter((block) => !available.has(block));
+    if (missing.length > 0) {
+      warnings.push(`${capture.capture_id.slice(0, 8)} is missing layer(s): ${missing.join(", ")}`);
+    }
+  });
+  warningsBox.textContent = warnings.join(" ");
+  warningsBox.classList.toggle("hidden", warnings.length === 0);
+}
+
+async function runAnalysis() {
+  const captureIds = selectedCaptureIds();
+  const layerIndices = selectedLayerIndices();
+  if (captureIds.length === 0) {
+    statusText.textContent = "Select at least one visible saved run.";
+    currentRuns = [];
+    renderChart();
+    renderTable(Number(singularXInput.value), Number(singularYInput.value));
+    renderTagSummary();
+    return;
+  }
+  if (layerIndices.length === 0) {
+    statusText.textContent = "Select at least one layer.";
+    return;
+  }
+
+  statusText.textContent = "Computing...";
+  const response = await fetch("/api/analysis/svd", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      capture_ids: captureIds,
+      normalize_tokens: normalizeTokens.checked,
+      block_indices: layerIndices,
+      singular_x: Number(singularXInput.value),
+      singular_y: Number(singularYInput.value)
+    })
+  });
+  const payload = await response.json();
+  currentRuns = payload.runs;
+  statusText.textContent = payload.normalize_tokens
+    ? `Computed with token vectors normalized to magnitude 1. Plotting S${payload.singular_x} vs S${payload.singular_y}.`
+    : `Computed on raw captured token vectors. Plotting S${payload.singular_x} vs S${payload.singular_y}.`;
+  renderServerWarnings();
+  renderChart();
+  renderTable(payload.singular_x, payload.singular_y);
+  renderTagSummary();
+}
+
+function renderServerWarnings() {
+  const warnings = currentRuns.flatMap((run) => run.warnings || []);
+  if (warnings.length > 0) {
+    warningsBox.textContent = warnings.join(" ");
+    warningsBox.classList.remove("hidden");
+  } else {
+    updateLayerWarnings();
+  }
+}
+
+function primaryTag(run) {
+  return (run.tags && run.tags.length > 0) ? run.tags[0] : "untagged";
+}
+
+function colorForTag(tag) {
+  const tags = ["untagged", ...allTags()];
+  return tagColors[Math.max(0, tags.indexOf(tag)) % tagColors.length];
+}
+
+function renderChart() {
+  chart.textContent = "";
+  tagLegend.textContent = "";
+  const width = 720;
+  const height = 420;
+  const margin = 58;
+  const sx = Number(singularXInput.value);
+  const sy = Number(singularYInput.value);
+  const runs = currentRuns.filter((run) => run.token_count > 0);
+  const maxX = Math.max(1, ...runs.map((run) => run.plot_values[0]));
+  const maxY = Math.max(1, ...runs.map((run) => run.plot_values[1]));
+  const xScale = (value) => margin + (value / maxX) * (width - margin * 1.5);
+  const yScale = (value) => height - margin - (value / maxY) * (height - margin * 1.5);
+  const radiusScale = (value) => Math.max(4, (value / Math.max(maxX, maxY)) * 120);
+
+  addSvg("line", { x1: margin, y1: height - margin, x2: width - 24, y2: height - margin, class: "chart-axis" });
+  addSvg("line", { x1: margin, y1: 24, x2: margin, y2: height - margin, class: "chart-axis" });
+  addText(`S${sx}`, width - 42, height - 20, "chart-label");
+  addText(`S${sy}`, 18, 34, "chart-label");
+  addAxisTicks("x", maxX, xScale, height - margin, margin);
+  addAxisTicks("y", maxY, yScale, margin, height - margin);
+
+  const legendTags = Array.from(new Set(runs.map(primaryTag))).sort();
+  legendTags.forEach((tag) => {
+    const chip = document.createElement("span");
+    chip.className = "legend-chip";
+    chip.style.setProperty("--tag-color", colorForTag(tag));
+    chip.textContent = tag;
+    tagLegend.appendChild(chip);
+  });
+
+  runs.forEach((run) => {
+    const x = xScale(run.plot_values[0]);
+    const y = yScale(run.plot_values[1]);
+    if (showErrorCircles.checked) {
+      addSvg("circle", { cx: x, cy: y, r: radiusScale(run.std_selected), class: "svd-error-circle" });
+    }
+    addSvg("circle", {
+      cx: x,
+      cy: y,
+      r: 7,
+      fill: colorForTag(primaryTag(run)),
+      class: "svd-point"
+    });
+    addText(run.capture_id.slice(0, 6), x + 10, y - 8, "chart-label");
+  });
+}
+
+function addAxisTicks(axis, maxValue, scale, fixedA, fixedB) {
+  for (let step = 0; step <= 4; step += 1) {
+    const value = (maxValue / 4) * step;
+    const label = Number(value.toFixed(2)).toString();
+    if (axis === "x") {
+      const x = scale(value);
+      addSvg("line", { x1: x, y1: fixedA, x2: x, y2: fixedA + 5, class: "chart-axis" });
+      addText(label, x - 8, fixedA + 22, "chart-label");
+    } else {
+      const y = scale(value);
+      addSvg("line", { x1: fixedB - 5, y1: y, x2: fixedB, y2: y, class: "chart-axis" });
+      addText(label, 16, y + 4, "chart-label");
+    }
+  }
+}
+
+function renderTable(singularX, singularY) {
+  xHeader.textContent = `S${singularX}`;
+  yHeader.textContent = `S${singularY}`;
+  tableBody.textContent = "";
+  currentRuns.forEach((run) => {
+    const row = document.createElement("tr");
+    [
+      run.capture_id.slice(0, 8),
+      (run.tags || []).join(", ") || "untagged",
+      run.token_count,
+      run.feature_count,
+      run.plot_values[0],
+      run.plot_values[1],
+      run.mean_selected,
+      run.std_selected,
+      run.used_blocks.join(", "),
+      run.singular_values.slice(0, 8).join(", ")
+    ].forEach((value) => {
+      const cell = document.createElement("td");
+      cell.textContent = value;
+      row.appendChild(cell);
+    });
+    tableBody.appendChild(row);
+  });
+}
+
+function renderTagSummary() {
+  tagSummaryBody.textContent = "";
+  const groups = new Map();
+  currentRuns.forEach((run) => {
+    const tags = run.tags && run.tags.length > 0 ? run.tags : ["untagged"];
+    tags.forEach((tag) => {
+      if (!groups.has(tag)) groups.set(tag, []);
+      groups.get(tag).push(run);
+    });
+  });
+  Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b)).forEach(([tag, runs]) => {
+    const row = document.createElement("tr");
+    const meanX = average(runs.map((run) => run.plot_values[0]));
+    const meanY = average(runs.map((run) => run.plot_values[1]));
+    const meanSelected = average(runs.map((run) => run.mean_selected));
+    [tag, runs.length, meanX, meanY, meanSelected].forEach((value) => {
+      const cell = document.createElement("td");
+      cell.textContent = value;
+      row.appendChild(cell);
+    });
+    tagSummaryBody.appendChild(row);
+  });
+}
+
+function average(values) {
+  if (values.length === 0) return "-";
+  return (values.reduce((sum, value) => sum + Number(value), 0) / values.length).toFixed(4);
+}
+
+function addSvg(tag, attrs) {
+  const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  Object.entries(attrs).forEach(([key, value]) => element.setAttribute(key, value));
+  chart.appendChild(element);
+  return element;
+}
+
+function addText(value, x, y, className) {
+  const text = addSvg("text", { x, y, class: className });
+  text.textContent = value;
+}
+
+function refreshTagSurfaces() {
+  renderTagFilter();
+  renderTagEditor();
+  renderRunLabels();
+}
+
+function renderRunLabels() {
+  document.querySelectorAll("input[name='capture_id']").forEach((input) => {
+    const capture = captures.find((item) => item.capture_id === input.value);
+    const text = input.closest(".run-option").querySelector("em");
+    text.textContent = capture && capture.tags && capture.tags.length > 0 ? capture.tags.join(", ") : "untagged";
+  });
+}
+
+async function saveTags() {
+  const capture = currentTagCapture();
+  if (!capture) return;
+  const tags = Array.from(tagEditor.querySelectorAll("input:checked")).map((input) => input.value);
+  const response = await fetch(`/api/captures/${capture.capture_id}/tags`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tags })
+  });
+  const payload = await response.json();
+  capture.tags = payload.tags;
+  refreshTagSurfaces();
+  renderTagPreview();
+  updateLayerPicker(false);
+}
+
+function addTag() {
+  const tag = newTagInput.value.trim();
+  if (!tag) return;
+  const capture = currentTagCapture();
+  if (!capture) return;
+  capture.tags = Array.from(new Set([...(capture.tags || []), tag])).sort();
+  newTagInput.value = "";
+  refreshTagSurfaces();
+}
+
+function moveTagSelection(delta) {
+  if (tagRunSelect.options.length === 0) return;
+  const nextIndex = Math.min(Math.max(tagRunSelect.selectedIndex + delta, 0), tagRunSelect.options.length - 1);
+  tagRunSelect.selectedIndex = nextIndex;
+  renderTagPreview();
+}
+
+document.querySelectorAll("input[name='capture_id']").forEach((input) => {
+  input.addEventListener("change", () => updateLayerPicker(true));
+});
+tagFilter.addEventListener("change", () => {
+  renderRunPickerState();
+  updateLayerPicker(true);
+});
+layerPicker.addEventListener("change", updateLayerWarnings);
+tagRunSelect.addEventListener("change", renderTagPreview);
+addTagButton.addEventListener("click", addTag);
+saveTagsButton.addEventListener("click", saveTags);
+previousOutputButton.addEventListener("click", () => moveTagSelection(-1));
+nextOutputButton.addEventListener("click", () => moveTagSelection(1));
+selectCommonLayers.addEventListener("click", () => {
+  layerPicker.querySelectorAll("input").forEach((input) => {
+    input.checked = commonLayers.includes(Number(input.value));
+  });
+  updateLayerWarnings();
+});
+selectAllLayers.addEventListener("click", () => {
+  layerPicker.querySelectorAll("input").forEach((input) => { input.checked = true; });
+  updateLayerWarnings();
+});
+selectNoLayers.addEventListener("click", () => {
+  layerPicker.querySelectorAll("input").forEach((input) => { input.checked = false; });
+  updateLayerWarnings();
+});
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  await runAnalysis();
+});
+showErrorCircles.addEventListener("change", renderChart);
+renderTagFilter();
+renderTagRunSelect();
+renderRunPickerState();
+updateLayerPicker(true);
+if (selectedCaptureIds().length > 0) {
+  runAnalysis();
+}
+</script>
+{% endblock %}

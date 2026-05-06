@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-header">
+  <p class="eyebrow">Datasets</p>
+  <h1>Dataset registry</h1>
+  <p>Initial page for tracking datasets that will later support activation mapping and experiments.</p>
+</section>
+
+<section class="panel">
+  <table>
+    <thead>
+      <tr><th>ID</th><th>Name</th><th>Status</th><th>Examples</th><th>Labels</th><th>Purpose</th></tr>
+    </thead>
+    <tbody>
+      {% for dataset in datasets %}
+      <tr>
+        <td>{{ dataset.id }}</td>
+        <td>{{ dataset.display_name }}</td>
+        <td>{{ dataset.status }}</td>
+        <td>{{ dataset.examples }}</td>
+        <td>{{ dataset.labels }}</td>
+        <td>{{ dataset.purpose }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

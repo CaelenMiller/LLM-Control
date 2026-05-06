@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Gemma Control Lab</title>
+  <link rel="stylesheet" href="/static/css/styles.css" />
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">Gemma Control Lab</div>
+    <nav>
+      <a class="{% if active_page == 'dashboard' %}active{% endif %}" href="/">Dashboard</a>
+      <a class="{% if active_page == 'models' %}active{% endif %}" href="/models">Model</a>
+      <a class="{% if active_page == 'sandbox' %}active{% endif %}" href="/sandbox">Sandbox</a>
+      <a class="{% if active_page == 'captures' %}active{% endif %}" href="/captures">Captures</a>
+      <a class="{% if active_page == 'analysis' %}active{% endif %}" href="/analysis">Analysis</a>
+      <a class="{% if active_page == 'datasets' %}active{% endif %}" href="/datasets">Datasets</a>
+    </nav>
+  </aside>
+  <main class="content">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

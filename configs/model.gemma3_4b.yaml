@@ -1,0 +1,6 @@
+id: gemma-3-4b
+display_name: Gemma 3 4B
+checkpoint: google/gemma-3-4b-it
+precision: bfloat16
+device: auto
+notes: Local metadata is read from the downloaded Hugging Face snapshot without loading model weights.

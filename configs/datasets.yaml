@@ -1,0 +1,9 @@
+datasets:
+  - id: toy_stance_v0
+    display_name: Toy stance dataset
+    path: datasets/toy_stance_v0
+    labels: continuous stance [-1, 1]
+  - id: toy_behavior_v0
+    display_name: Toy behavior dataset
+    path: datasets/toy_behavior_v0
+    labels: categorical behavior tags
